@@ -76,6 +76,13 @@ class ConfirmationTokenStore:
                 )
             record.consumed = True
 
+    def revoke(self, token: str) -> bool:
+        """Invalidate a token immediately (e.g. user rejected confirmation)."""
+        with self._lock:
+            self._purge_unlocked()
+            record = self._tokens.pop(token, None)
+            return record is not None
+
     def _purge_unlocked(self) -> None:
         now = time.time()
         dead = [

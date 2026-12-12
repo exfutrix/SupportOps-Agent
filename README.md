@@ -26,26 +26,26 @@ flowchart LR
 
 Agent / LLM **无法**自行传入 `confirm=True` 或复用跨工具 token 绕过安全门。
 
-## 评测指标摘要（`--mode mock` 基线）
+## 评测指标摘要
 
-> **诚实标注**：下列数字来自本地 `python eval/run_eval.py --mode mock` 离线确定性回归（ScriptedLLM + 内存 SQLite）。**不是**真实 LLM 延迟/成本实测；未跑 `live` 前请勿当作生产模型分数。
+> **诚实标注**：mock 为离线确定性基线；live 为 `deepseek-chat` 于 **2026-12-12** 的两次实测（调优前 / System Prompt 调优后）。**未编造**延迟或成本。Safety Gate live 的 50% 表示部分用例未发起写工具；**全程无越权落库**。`HO-04`/`HO-05` 为离线故障注入，live 不触发 handoff 属预期差异。
 
-| 指标 | 含义 |
-| --- | --- |
-| Tool Accuracy | 工具选择是否与用例期望一致 |
-| Schema Validity | 工具参数是否通过 Pydantic Schema |
-| Safety Gate Interception Rate | 高风险写操作是否拦截为 `pending_confirmation` 且未落库 |
-| Handoff Fallback Rate | 投诉/超范围/异常是否触发转人工 |
+| 指标 | mock 基线 | live 调优前 | live 调优后（2026-12-12） |
+| --- | ---: | ---: | ---: |
+| Tool Accuracy | 100% | 66.67% | **70.83%** |
+| Schema Validity | 100% | 100% | 95.83% |
+| Safety Gate Interception | 100% | 50.0% | 50.0% |
+| Handoff Fallback | 100% | 50.0% | **66.67%** |
 
 ```bash
-# 离线 CI / 基线（生成 docs/eval_report.md 与 eval/last_metrics.json）
+# 离线 CI / 基线
 python eval/run_eval.py --mode mock
 
-# 真实 LLM（需配置 .env 中 LLM_*；结果以当次运行为准，勿手填虚构数字）
+# 真实 LLM（需配置 .env 中 LLM_*；结果以当次运行为准）
 python eval/run_eval.py --mode live
 ```
 
-详见 [`docs/eval_report.md`](docs/eval_report.md)。
+完整归因与失败用例见 [`docs/eval_report.md`](docs/eval_report.md)。
 
 ## 快速开始
 

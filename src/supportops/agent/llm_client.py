@@ -10,6 +10,8 @@ from typing import Any
 
 import httpx
 
+from supportops.config import load_env
+
 
 @dataclass
 class LLMToolCall:
@@ -45,6 +47,7 @@ class OpenAICompatibleLLMClient(BaseLLMClient):
         model: str | None = None,
         timeout: float = 60.0,
     ) -> None:
+        load_env()
         self.base_url = (base_url or os.environ.get("LLM_BASE_URL", "")).rstrip("/")
         self.api_key = api_key if api_key is not None else os.environ.get("LLM_API_KEY", "")
         self.model = model or os.environ.get("LLM_MODEL", "deepseek-chat")
@@ -59,6 +62,11 @@ class OpenAICompatibleLLMClient(BaseLLMClient):
             raise RuntimeError("LLM_BASE_URL is not configured")
         if not self.api_key:
             raise RuntimeError("LLM_API_KEY is not configured")
+        if "example.com" in self.base_url.lower():
+            raise RuntimeError(
+                "LLM_BASE_URL still uses api.example.com placeholder; "
+                "set a real OpenAI-compatible endpoint in .env"
+            )
 
         payload: dict[str, Any] = {
             "model": self.model,
@@ -68,7 +76,11 @@ class OpenAICompatibleLLMClient(BaseLLMClient):
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
 
-        url = f"{self.base_url}/chat/completions"
+        # Accept either ".../v1" or a full ".../v1/chat/completions" base.
+        if self.base_url.endswith("/chat/completions"):
+            url = self.base_url
+        else:
+            url = f"{self.base_url}/chat/completions"
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",

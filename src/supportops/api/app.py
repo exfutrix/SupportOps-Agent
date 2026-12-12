@@ -23,6 +23,7 @@ from supportops.api.schemas import (
     HealthResponse,
     SessionView,
 )
+from supportops.config import load_env
 from supportops.db import Base, create_db_engine, session_factory
 from supportops.seed import seed_demo_data
 
@@ -41,6 +42,7 @@ def create_app(
     api_key: str | None = None,
 ) -> FastAPI:
     """Build app. Tests inject db_session/llm/sessions; prod uses env + engine."""
+    load_env()
     expected_key = _resolve_api_key(api_key)
     store = sessions or InMemorySessionStore()
     llm_client = llm or OpenAICompatibleLLMClient()

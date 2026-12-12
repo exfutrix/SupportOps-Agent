@@ -4,17 +4,19 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "supportops-agent"
-version = "0.1.0"
-description = "SupportOps Agent — core schema, ticket state machine, and gated tools"
-readme = "AGENTS.md"
+version = "0.3.0"
+description = "SupportOps Agent — gated tools, eval harness, Docker Compose, and /ui demo"
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "sqlalchemy>=2.0,<3",
     "pydantic>=2.0,<3",
     "pydantic-settings>=2.0,<3",
     "pymysql>=1.1,<2",
+    "cryptography>=42,<47",
     "python-dotenv>=1.0,<2",
     "fastapi>=0.110,<1",
+    "uvicorn[standard]>=0.27,<1",
     "httpx>=0.27,<1",
 ]
 
@@ -25,6 +27,9 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+supportops = ["api/static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import os
 import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import HTMLResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -20,7 +23,10 @@ from supportops.api.schemas import (
     HealthResponse,
     SessionView,
 )
-from supportops.db import create_db_engine, session_factory
+from supportops.db import Base, create_db_engine, session_factory
+from supportops.seed import seed_demo_data
+
+_UI_PATH = Path(__file__).resolve().parent / "static" / "ui.html"
 
 
 def _resolve_api_key(explicit: str | None) -> str:
@@ -35,7 +41,6 @@ def create_app(
     api_key: str | None = None,
 ) -> FastAPI:
     """Build app. Tests inject db_session/llm/sessions; prod uses env + engine."""
-    app = FastAPI(title="SupportOps Agent API", version="0.2.0")
     expected_key = _resolve_api_key(api_key)
     store = sessions or InMemorySessionStore()
     llm_client = llm or OpenAICompatibleLLMClient()
@@ -45,6 +50,21 @@ def create_app(
     if db_session is None:
         engine = create_db_engine()
         factory = session_factory(engine)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if engine is not None and factory is not None:
+            Base.metadata.create_all(engine)
+            with factory() as sess:
+                seed_demo_data(sess)
+                sess.commit()
+        yield
+
+    app = FastAPI(
+        title="SupportOps Agent API",
+        version="0.3.0",
+        lifespan=lifespan,
+    )
 
     def get_db() -> Session:
         if db_session is not None:
@@ -73,6 +93,13 @@ def create_app(
             db_status = "error"
         status = "ok" if db_status == "ok" else "degraded"
         return HealthResponse(status=status, database=db_status)
+
+    @app.get("/ui", response_class=HTMLResponse)
+    def ui_page() -> HTMLResponse:
+        """Unauthenticated single-file demo page (API calls still need X-API-Key)."""
+        if not _UI_PATH.is_file():
+            raise HTTPException(status_code=500, detail="ui.html missing")
+        return HTMLResponse(_UI_PATH.read_text(encoding="utf-8"))
 
     @app.post(
         "/api/v1/chat",

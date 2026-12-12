@@ -39,9 +39,9 @@ from supportops.agent.llm_client import (  # noqa: E402
 from supportops.agent.orchestrator import AgentOrchestrator  # noqa: E402
 from supportops.agent.session_store import InMemorySessionStore  # noqa: E402
 from supportops.agent.tool_registry import HANDOFF_TOOL  # noqa: E402
+from supportops.config import assert_live_llm_configured, load_env, llm_settings  # noqa: E402
 from supportops.db import Base  # noqa: E402
 from supportops.models import Order, Ticket  # noqa: E402
-
 from supportops.seed import seed_demo_data  # noqa: E402
 from supportops.tools.schemas import (  # noqa: E402
     CreateTicketIn,
@@ -54,7 +54,8 @@ from supportops.tools.schemas import (  # noqa: E402
 
 CASES_PATH = ROOT / "eval" / "eval_cases.json"
 METRICS_PATH = ROOT / "eval" / "last_metrics.json"
-REPORT_PATH = ROOT / "docs" / "eval_report.md"
+# Auto-generated per run; curated comparison lives in docs/eval_report.md
+REPORT_PATH = ROOT / "docs" / "eval_last_run.md"
 
 _SCHEMA_BY_TOOL: dict[str, type] = {
     "get_order_by_no": GetOrderByNoIn,
@@ -400,12 +401,46 @@ def main(argv: list[str] | None = None) -> int:
         default="mock",
         help="mock=deterministic offline; live=real LLM from env",
     )
+    parser.add_argument(
+        "--case",
+        default=None,
+        help="optional case id filter (e.g. RO-01) for smoke debugging",
+    )
     args = parser.parse_args(argv)
 
+    env_path = load_env()
     cases = json.loads(CASES_PATH.read_text(encoding="utf-8"))
-    if len(cases) != 24:
+    if args.case:
+        cases = [c for c in cases if c["id"] == args.case]
+        if not cases:
+            print(f"error: case id not found: {args.case}", file=sys.stderr)
+            return 2
+    elif len(cases) != 24:
         print(f"error: expected 24 cases, found {len(cases)}", file=sys.stderr)
         return 2
+
+    if args.mode == "live":
+        try:
+            assert_live_llm_configured()
+        except RuntimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            snap = llm_settings()
+            print(
+                "llm_diag "
+                f"dotenv={env_path} "
+                f"base_url_set={snap['base_url_set']} "
+                f"api_key_set={snap['api_key_set']} "
+                f"model={snap['model']} "
+                f"placeholder={snap['looks_like_placeholder']}",
+                file=sys.stderr,
+            )
+            return 2
+        snap = llm_settings()
+        print(
+            f"live_config ok dotenv={env_path} model={snap['model']} "
+            f"base_url_set={snap['base_url_set']} api_key_set={snap['api_key_set']}",
+            file=sys.stderr,
+        )
 
     db = _make_db()
     results: list[dict[str, Any]] = []
@@ -417,18 +452,35 @@ def main(argv: list[str] | None = None) -> int:
         else:
             llm = OpenAICompatibleLLMClient()
             for case in cases:
-                results.append(_run_case_live(case, db, llm))
+                result = _run_case_live(case, db, llm)
+                results.append(result)
+                if args.case:
+                    # Surface handoff reason for single-case smoke runs (no secrets).
+                    print(
+                        json.dumps(
+                            {
+                                "id": result["id"],
+                                "handoff": result["handoff"],
+                                "actual_tools": result["actual_tools"],
+                                "pending": result["pending"],
+                            },
+                            ensure_ascii=False,
+                        ),
+                        file=sys.stderr,
+                    )
                 db.rollback()
     finally:
         db.close()
 
     metrics = _aggregate(results, args.mode)
-    METRICS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    METRICS_PATH.write_text(
-        json.dumps(metrics, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    _write_report(metrics, args.mode)
+    # Avoid clobbering the full 24-case report during --case smoke runs.
+    if args.case is None:
+        METRICS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        METRICS_PATH.write_text(
+            json.dumps(metrics, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        _write_report(metrics, args.mode)
     print(json.dumps(metrics, ensure_ascii=False, indent=2))
     return 0
 

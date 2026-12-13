@@ -10,6 +10,10 @@ from sqlalchemy.orm import Session
 from supportops.domain.exceptions import ConfirmationError, InvalidStateTransitionError
 from supportops.domain.ticket_service import TicketService
 from supportops.models import Order, Ticket
+from supportops.policy.eligibility import (
+    evaluate_return_eligibility,
+    infer_reason_type,
+)
 from supportops.tools.confirmation import TOKEN_STORE
 from supportops.tools.response import tool_err, tool_ok
 from supportops.tools.schemas import CreateTicketIn, EscalateTicketIn, RequestRefundIn
@@ -177,6 +181,30 @@ def escalate_ticket(
     )
 
 
+def _refund_eligibility_block(
+    session: Session, *, order_no: str, reason: str
+) -> tuple[Order | None, dict[str, Any] | None]:
+    """Load order and block overdue refunds with policy basis (both dry-run & confirm)."""
+    order = session.scalar(select(Order).where(Order.order_no == order_no))
+    if order is None:
+        return None, tool_err(f"Order not found: {order_no}")
+    decision = evaluate_return_eligibility(order, infer_reason_type(reason))
+    if not decision["eligible"]:
+        return order, tool_ok(
+            {
+                "eligible": False,
+                "blocked": True,
+                "order_no": order.order_no,
+                "reason_type": decision["reason_type"],
+                "days_since_delivery": decision["days_since_delivery"],
+                "policy_basis": decision["policy_basis"],
+                "suggestion": decision.get("suggestion")
+                or "订单已超过可自助退换货时效，建议转人工复核。",
+            }
+        )
+    return order, None
+
+
 def request_refund(
     session: Session,
     *,
@@ -195,6 +223,13 @@ def request_refund(
     )
     key_params = _refund_key_params(params)
 
+    order, blocked = _refund_eligibility_block(
+        session, order_no=params.order_no, reason=params.reason
+    )
+    if blocked is not None:
+        return blocked
+    assert order is not None
+
     if not params.confirm:
         token = TOKEN_STORE.issue(TOOL_REQUEST_REFUND, key_params)
         preview = {
@@ -203,9 +238,10 @@ def request_refund(
             "amount_cents": params.amount_cents,
             "reason": params.reason,
             "effect": "Would mark order as REFUND_REQUESTED and write audit log.",
+            "eligible": True,
         }
         return tool_ok(
-            {"confirmation_token": token},
+            {"confirmation_token": token, "eligible": True},
             requires_confirmation=True,
             preview=preview,
         )
@@ -220,10 +256,6 @@ def request_refund(
     except ConfirmationError as exc:
         return tool_err(str(exc))
 
-    order = session.scalar(select(Order).where(Order.order_no == params.order_no))
-    if order is None:
-        return tool_err(f"Order not found: {params.order_no}")
-
     svc = TicketService(session)
     svc.request_refund(
         order_id=order.id,
@@ -237,5 +269,6 @@ def request_refund(
             "order_no": order.order_no,
             "status": order.status,
             "amount_cents": params.amount_cents,
+            "eligible": True,
         }
     )

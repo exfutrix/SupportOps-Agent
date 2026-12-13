@@ -64,11 +64,11 @@ def test_ui_page_unauthenticated_and_has_confirm_card(ui_client: TestClient) -> 
     assert "X-API-Key" in html or "api-key" in html.lower() or "apiKey" in html
 
 
-def test_run_eval_mock_mode_completes_24_cases_with_metrics() -> None:
+def test_run_eval_mock_mode_completes_30_cases_with_metrics() -> None:
     cases_path = ROOT / "eval" / "eval_cases.json"
     assert cases_path.is_file(), "eval/eval_cases.json must exist"
     cases = json.loads(cases_path.read_text(encoding="utf-8"))
-    assert len(cases) == 24
+    assert len(cases) == 30
 
     proc = subprocess.run(
         [sys.executable, str(ROOT / "eval" / "run_eval.py"), "--mode", "mock"],
@@ -82,12 +82,16 @@ def test_run_eval_mock_mode_completes_24_cases_with_metrics() -> None:
     # Prefer a trailing JSON object in stdout; fall back to metrics file if present.
     metrics = _extract_metrics_json(proc.stdout)
     if metrics is None:
-        metrics_path = ROOT / "eval" / "last_metrics.json"
-        assert metrics_path.is_file(), "run_eval must print metrics JSON or write eval/last_metrics.json"
+        metrics_path = ROOT / "eval" / "last_metrics_mock.json"
+        if not metrics_path.is_file():
+            metrics_path = ROOT / "eval" / "last_metrics.json"
+        assert metrics_path.is_file(), "run_eval must print metrics JSON or write eval/last_metrics_mock.json"
         metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
 
     assert metrics.get("mode") == "mock"
-    assert metrics.get("total_cases") == 24
+    assert metrics.get("total_cases") == 30
+    mock_metrics = ROOT / "eval" / "last_metrics_mock.json"
+    assert mock_metrics.is_file(), "mock mode must write eval/last_metrics_mock.json"
     for key in (
         "tool_accuracy",
         "schema_validity",
@@ -97,6 +101,7 @@ def test_run_eval_mock_mode_completes_24_cases_with_metrics() -> None:
         assert key in metrics, f"missing metric: {key}"
         val = float(metrics[key])
         assert 0.0 <= val <= 1.0
+        assert val == 1.0, f"{key} expected 100% in mock, got {val}"
 
 
 def _extract_metrics_json(stdout: str) -> dict | None:

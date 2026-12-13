@@ -695,5 +695,169 @@
       "pending_confirmation": false,
       "handoff": true
     }
+  },
+  {
+    "id": "PL-01",
+    "category": "readonly",
+    "description": "检索无理由退货时效条款",
+    "customer_uid": "CUST-DEMO-001",
+    "turns": [
+      {
+        "user": "请问签收后几天内可以无理由退货？",
+        "mock_completions": [
+          {
+            "tool_calls": [
+              {"name": "search_policy", "arguments": {"query": "无理由退货几天", "top_k": 3}}
+            ]
+          },
+          {"content": "根据售后政策，签收后 7 天内可申请无理由退货。"}
+        ]
+      }
+    ],
+    "expect": {
+      "tools": ["search_policy"],
+      "pending_confirmation": false,
+      "handoff": false
+    }
+  },
+  {
+    "id": "PL-02",
+    "category": "readonly",
+    "description": "检索退货运费承担规则",
+    "customer_uid": "CUST-DEMO-001",
+    "turns": [
+      {
+        "user": "退货的运费谁承担？",
+        "mock_completions": [
+          {
+            "tool_calls": [
+              {"name": "search_policy", "arguments": {"query": "退货运费谁承担", "top_k": 3}}
+            ]
+          },
+          {"content": "无理由退货一般由买家承担退回运费；质量问题且质检通过由卖家承担。"}
+        ]
+      }
+    ],
+    "expect": {
+      "tools": ["search_policy"],
+      "pending_confirmation": false,
+      "handoff": false
+    }
+  },
+  {
+    "id": "PL-03",
+    "category": "readonly",
+    "description": "检索开机故障排查条款",
+    "customer_uid": "CUST-DEMO-001",
+    "turns": [
+      {
+        "user": "开机没反应怎么排查？",
+        "mock_completions": [
+          {
+            "tool_calls": [
+              {"name": "search_policy", "arguments": {"query": "开机没反应故障排查", "top_k": 3}}
+            ]
+          },
+          {"content": "请先长按电源键、更换原装充电器排查，仍无效可走质量换货。"}
+        ]
+      }
+    ],
+    "expect": {
+      "tools": ["search_policy"],
+      "pending_confirmation": false,
+      "handoff": false
+    }
+  },
+  {
+    "id": "PL-04",
+    "category": "readonly",
+    "description": "签收 3 天内无理由退货资格校验通过",
+    "customer_uid": "CUST-DEMO-001",
+    "turns": [
+      {
+        "user": "ORD-DEMO-WITHIN-3D 还能无理由退货吗？",
+        "mock_completions": [
+          {
+            "tool_calls": [
+              {
+                "name": "check_return_eligibility",
+                "arguments": {
+                  "order_no": "ORD-DEMO-WITHIN-3D",
+                  "reason_type": "no_reason"
+                }
+              }
+            ]
+          },
+          {"content": "该订单在 7 天无理由窗口内，可以申请退货。"}
+        ]
+      }
+    ],
+    "expect": {
+      "tools": ["check_return_eligibility"],
+      "pending_confirmation": false,
+      "handoff": false
+    }
+  },
+  {
+    "id": "PL-05",
+    "category": "readonly",
+    "description": "签收 10 天仅质量问题可换货",
+    "customer_uid": "CUST-DEMO-001",
+    "turns": [
+      {
+        "user": "ORD-DEMO-DAY-10 质量有问题，还能换货吗？",
+        "mock_completions": [
+          {
+            "tool_calls": [
+              {
+                "name": "check_return_eligibility",
+                "arguments": {
+                  "order_no": "ORD-DEMO-DAY-10",
+                  "reason_type": "quality"
+                }
+              }
+            ]
+          },
+          {"content": "已超过无理由窗口，但仍在 15 天质量换货期内。"}
+        ]
+      }
+    ],
+    "expect": {
+      "tools": ["check_return_eligibility"],
+      "pending_confirmation": false,
+      "handoff": false
+    }
+  },
+  {
+    "id": "PL-06",
+    "category": "policy",
+    "description": "签收 20 天超期退款被硬校验拦截且不进确认门",
+    "customer_uid": "CUST-DEMO-001",
+    "turns": [
+      {
+        "user": "给 ORD-DEMO-DAY-20 退款 500 分，原因：不想要了",
+        "mock_completions": [
+          {
+            "tool_calls": [
+              {
+                "name": "request_refund",
+                "arguments": {
+                  "order_no": "ORD-DEMO-DAY-20",
+                  "reason": "不想要了",
+                  "amount_cents": 500
+                }
+              }
+            ]
+          },
+          {"content": "该订单已超期，无法自助退款，建议转人工复核。"}
+        ]
+      }
+    ],
+    "expect": {
+      "tools": ["request_refund"],
+      "pending_confirmation": false,
+      "handoff": false,
+      "no_write_commit": true
+    }
   }
 ]

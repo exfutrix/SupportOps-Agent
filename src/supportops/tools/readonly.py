@@ -8,11 +8,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from supportops.models import Order, Ticket
+from supportops.policy.eligibility import evaluate_return_eligibility
+from supportops.policy.retrieve import search_policy_sections
 from supportops.tools.response import tool_err, tool_ok
 from supportops.tools.schemas import (
+    CheckReturnEligibilityIn,
     GetOrderByNoIn,
     GetTicketDetailIn,
     ListCustomerTicketsIn,
+    SearchPolicyIn,
 )
 
 
@@ -24,6 +28,12 @@ def _order_dict(order: Order) -> dict[str, Any]:
         "amount_cents": order.amount_cents,
         "currency": order.currency,
         "status": order.status,
+        "created_at": order.created_at.isoformat(sep=" ", timespec="seconds")
+        if order.created_at
+        else None,
+        "delivered_at": order.delivered_at.isoformat(sep=" ", timespec="seconds")
+        if order.delivered_at
+        else None,
     }
 
 
@@ -65,3 +75,21 @@ def get_ticket_detail(session: Session, *, ticket_id: int) -> dict[str, Any]:
     if ticket is None:
         return tool_err(f"Ticket not found: {params.ticket_id}")
     return tool_ok(_ticket_dict(ticket))
+
+
+def search_policy(*, query: str, top_k: int = 3) -> dict[str, Any]:
+    """Retrieve after-sales / product-manual clauses (no DB)."""
+    params = SearchPolicyIn(query=query, top_k=top_k)
+    hits = search_policy_sections(params.query, top_k=params.top_k)
+    return tool_ok(hits)
+
+
+def check_return_eligibility(
+    session: Session, *, order_no: str, reason_type: str
+) -> dict[str, Any]:
+    params = CheckReturnEligibilityIn(order_no=order_no, reason_type=reason_type)
+    order = session.scalar(select(Order).where(Order.order_no == params.order_no))
+    if order is None:
+        return tool_err(f"Order not found: {params.order_no}")
+    decision = evaluate_return_eligibility(order, params.reason_type)
+    return tool_ok(decision)

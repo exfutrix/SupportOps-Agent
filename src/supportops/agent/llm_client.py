@@ -47,11 +47,13 @@ class OpenAICompatibleLLMClient(BaseLLMClient):
         model: str | None = None,
         timeout: float = 60.0,
     ) -> None:
+        # Default >= 60s so local Ollama cold-start / long generations do not
+        # spuriously trip orchestrator handoff on transport timeout.
         load_env()
         self.base_url = (base_url or os.environ.get("LLM_BASE_URL", "")).rstrip("/")
         self.api_key = api_key if api_key is not None else os.environ.get("LLM_API_KEY", "")
         self.model = model or os.environ.get("LLM_MODEL", "deepseek-chat")
-        self.timeout = timeout
+        self.timeout = max(float(timeout), 60.0)
 
     def complete(
         self,

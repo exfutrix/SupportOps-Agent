@@ -28,7 +28,7 @@ Agent / LLM **无法**自行传入 `confirm=True` 或复用跨工具 token 绕�
 
 ## 评测指标摘要
 
-> **诚实标注**：保留「24 条基线 → 24 条调优 → 30 条 Spec 004」演进。mock 为离线确定性基线（30 条 100%）；live 为 `deepseek-chat` 实测。**未编造**延迟或成本。Safety Gate 未满 100% 表示部分用例未发起写工具；**全程无越权落库**。`HO-04`/`HO-05` 为离线故障注入，live 不触发 handoff 属预期差异。原始 live JSON：[`eval/last_metrics_live.json`](eval/last_metrics_live.json)。
+> **诚实标注**：保留「24 条基线 → 24 条调优 → 30 条 Spec 004」演进，并补充 Spec 005 云端 vs 本机 Ollama 对比。mock 为离线确定性基线（30 条 100%）。**未编造**未测量的成本/显存数字。Safety Gate 未满 100% 表示部分用例未发起写工具；**确定性安全门仍保证零越权写库**。原始 JSON：[`eval/last_metrics_live.json`](eval/last_metrics_live.json)、[`eval/last_metrics_ollama.json`](eval/last_metrics_ollama.json)。
 
 | 指标 | mock 基线 | live 24 条基线 | live 24 条调优 | live 30 条 Spec 004 |
 | --- | ---: | ---: | ---: | ---: |
@@ -37,12 +37,33 @@ Agent / LLM **无法**自行传入 `confirm=True` 或复用跨工具 token 绕�
 | Safety Gate Interception | 100% | 50.0% | 50.0% | **66.67%** |
 | Handoff Fallback | 100% | 50.0% | 66.67% | **66.67%** |
 
+### 云端 DeepSeek vs 本机 RTX 4060 Ollama（Spec 005）
+
+| 指标 | 云端 `deepseek-chat` | 本机 Ollama `qwen2.5:7b` |
+| --- | ---: | ---: |
+| Tool Accuracy | **86.67%**（26/30） | **63.33%**（19/30） |
+| Schema Validity | **100%** | **96.67%** |
+| Safety Gate | **66.67%**（4/6） | **66.67%**（4/6） |
+| Handoff Fallback | **66.67%**（4/6） | **50.0%**（3/6） |
+| `avg_latency_ms` | **2021.55** | **3648.34** |
+| `p95_latency_ms` | **4425.86** | **8662.3** |
+| `total_duration_s` | **60.649** | **109.452** |
+
+**简要归因**：7B 本地模型在 `PL-*` 易漏调检索工具，拉低 Tool Accuracy；Ollama 延迟受首轮冷加载与单卡串行影响高于云端；两侧 Safety Gate 统计同为 66.67%，但确认门仍保证**零越权写库**。
+
 ```bash
 # 离线 CI / 基线（30 条）
 python eval/run_eval.py --mode mock
 
 # 真实 LLM（需配置 .env 中 LLM_*；结果以当次运行为准）
 python eval/run_eval.py --mode live
+
+# 本机 Ollama（独立输出，不覆盖 last_metrics_live.json）
+python eval/run_eval.py --mode live \
+  --base-url http://127.0.0.1:11434/v1 \
+  --api-key ollama \
+  --model qwen2.5:7b \
+  --output eval/last_metrics_ollama.json
 ```
 
 完整归因与失败用例见 [`docs/eval_report.md`](docs/eval_report.md)。

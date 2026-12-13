@@ -40,6 +40,24 @@ def load_env(*, override: bool = False) -> Path | None:
     return chosen
 
 
+def _is_local_ollama(base: str) -> bool:
+    """True for local Ollama OpenAI-compatible endpoints (not example placeholders)."""
+    lowered = base.lower()
+    return ("127.0.0.1:11434" in lowered) or ("localhost:11434" in lowered)
+
+
+def _looks_like_llm_placeholder(base: str, key: str) -> bool:
+    """Detect example.com / replace-me placeholders; allow Ollama ``api_key=ollama``."""
+    if "example.com" in base.lower() or base.endswith("api.example.com/v1"):
+        return True
+    if not key or key == "replace-me":
+        return True
+    # Explicit non-secret local Ollama sentinel is configured, not a missing key.
+    if key == "ollama" and _is_local_ollama(base):
+        return False
+    return False
+
+
 def llm_settings() -> dict[str, str]:
     """Return non-secret LLM settings snapshot for diagnostics."""
     load_env()
@@ -51,16 +69,15 @@ def llm_settings() -> dict[str, str]:
         "base_url_set": str(bool(base)),
         "api_key_set": str(bool(key)),
         "model": model,
-        "looks_like_placeholder": str(
-            ("example.com" in base.lower())
-            or key in {"", "replace-me"}
-            or base.endswith("api.example.com/v1")
-        ),
+        "looks_like_placeholder": str(_looks_like_llm_placeholder(base, key)),
     }
 
 
 def assert_live_llm_configured() -> None:
-    """Fail fast for live eval when .env still has placeholders / missing values."""
+    """Fail fast for live eval when .env still has placeholders / missing values.
+
+    Local Ollama (``http://127.0.0.1:11434/v1`` + ``LLM_API_KEY=ollama``) is allowed.
+    """
     load_env()
     base = (os.environ.get("LLM_BASE_URL") or "").rstrip("/")
     key = os.environ.get("LLM_API_KEY") or ""
@@ -68,6 +85,8 @@ def assert_live_llm_configured() -> None:
         raise RuntimeError(
             "LLM_BASE_URL is not configured; copy .env.example to .env and set a real endpoint"
         )
+    if _is_local_ollama(base) and key == "ollama":
+        return
     if not key or key == "replace-me":
         raise RuntimeError(
             "LLM_API_KEY is not configured (still missing or placeholder replace-me)"
@@ -75,5 +94,6 @@ def assert_live_llm_configured() -> None:
     if "example.com" in base.lower():
         raise RuntimeError(
             "LLM_BASE_URL still points at api.example.com placeholder; "
-            "set your real OpenAI-compatible base (e.g. https://api.deepseek.com/v1)"
+            "set your real OpenAI-compatible base (e.g. https://api.deepseek.com/v1) "
+            "or local Ollama http://127.0.0.1:11434/v1"
         )

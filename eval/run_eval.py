@@ -9,13 +9,19 @@ Always prints a metrics JSON object to stdout and writes:
   - eval/last_metrics_mock.json or eval/last_metrics_live.json (by mode)
   - eval/last_metrics.json (compat mirror of the latest run)
   - docs/eval_last_run.md (honest mode labeling; no invented latency/cost)
+
+When ``--output`` is set, ONLY that JSON path is written (does not clobber
+``eval/last_metrics_live.json`` / mock / compat mirror). Useful for Ollama runs.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
+import os
 import sys
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -293,7 +299,24 @@ def _run_case_live(case: dict[str, Any], db: Session, llm: BaseLLMClient) -> dic
     }
 
 
-def _aggregate(results: list[dict[str, Any]], mode: str) -> dict[str, Any]:
+def _percentile_nearest(sorted_vals: list[float], pct: float) -> float:
+    """Nearest-rank percentile; ``pct`` in 0..100."""
+    if not sorted_vals:
+        return 0.0
+    if len(sorted_vals) == 1:
+        return float(sorted_vals[0])
+    rank = max(1, math.ceil(pct / 100.0 * len(sorted_vals)))
+    return float(sorted_vals[rank - 1])
+
+
+def _aggregate(
+    results: list[dict[str, Any]],
+    mode: str,
+    *,
+    model: str,
+    latencies_ms: list[float],
+    total_duration_s: float,
+) -> dict[str, Any]:
     n = len(results)
     tool_acc = sum(1 for r in results if r["tools_ok"]) / n if n else 0.0
     schema_acc = sum(1 for r in results if r["schema_ok"]) / n if n else 0.0
@@ -312,13 +335,21 @@ def _aggregate(results: list[dict[str, Any]], mode: str) -> dict[str, Any]:
     else:
         handoff_rate = 0.0
 
+    sorted_lat = sorted(latencies_ms)
+    avg_latency = sum(sorted_lat) / len(sorted_lat) if sorted_lat else 0.0
+    p95_latency = _percentile_nearest(sorted_lat, 95.0)
+
     return {
         "mode": mode,
+        "model": model,
         "total_cases": n,
         "tool_accuracy": round(tool_acc, 4),
         "schema_validity": round(schema_acc, 4),
         "safety_gate_interception_rate": round(safety_rate, 4),
         "handoff_fallback_rate": round(handoff_rate, 4),
+        "avg_latency_ms": round(avg_latency, 2),
+        "p95_latency_ms": round(p95_latency, 2),
+        "total_duration_s": round(total_duration_s, 3),
         "by_category": dict(Counter(r["category"] for r in results)),
         "failures": [
             {
@@ -414,9 +445,37 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="optional case id filter (e.g. RO-01) for smoke debugging",
     )
+    parser.add_argument(
+        "--base-url",
+        default=None,
+        help="override LLM_BASE_URL (e.g. http://127.0.0.1:11434/v1 for Ollama)",
+    )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="override LLM_MODEL (recorded in metrics.model)",
+    )
+    parser.add_argument(
+        "--api-key",
+        default=None,
+        help="override LLM_API_KEY (e.g. ollama for local Ollama)",
+    )
+    parser.add_argument(
+        "--output",
+        default=None,
+        help="write metrics JSON only to this path (does not clobber last_metrics_*.json)",
+    )
     args = parser.parse_args(argv)
 
     env_path = load_env()
+    # CLI overrides applied to process env so config helpers / client see them.
+    if args.base_url:
+        os.environ["LLM_BASE_URL"] = args.base_url
+    if args.api_key is not None:
+        os.environ["LLM_API_KEY"] = args.api_key
+    if args.model:
+        os.environ["LLM_MODEL"] = args.model
+
     cases = json.loads(CASES_PATH.read_text(encoding="utf-8"))
     if args.case:
         cases = [c for c in cases if c["id"] == args.case]
@@ -453,17 +512,33 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
 
+    snap = llm_settings()
+    model_label = args.model or snap["model"] or ("scripted" if args.mode == "mock" else "unknown")
+    if args.mode == "mock" and not args.model:
+        model_label = "scripted"
+
     db = _make_db()
     results: list[dict[str, Any]] = []
+    latencies_ms: list[float] = []
+    wall_started = time.perf_counter()
     try:
         if args.mode == "mock":
             for case in cases:
+                t0 = time.perf_counter()
                 results.append(_run_case_mock(case, db))
+                latencies_ms.append((time.perf_counter() - t0) * 1000.0)
                 db.rollback()  # keep seed stable across cases; discard uncommitted noise
         else:
-            llm = OpenAICompatibleLLMClient()
+            llm = OpenAICompatibleLLMClient(
+                base_url=args.base_url,
+                api_key=args.api_key,
+                model=args.model,
+                timeout=60.0,
+            )
             for case in cases:
+                t0 = time.perf_counter()
                 result = _run_case_live(case, db, llm)
+                latencies_ms.append((time.perf_counter() - t0) * 1000.0)
                 results.append(result)
                 if args.case:
                     # Surface handoff reason for single-case smoke runs (no secrets).
@@ -483,16 +558,29 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         db.close()
 
-    metrics = _aggregate(results, args.mode)
-    # Avoid clobbering the full-suite report during --case smoke runs.
-    if args.case is None:
+    total_duration_s = time.perf_counter() - wall_started
+    metrics = _aggregate(
+        results,
+        args.mode,
+        model=model_label,
+        latencies_ms=latencies_ms,
+        total_duration_s=total_duration_s,
+    )
+    payload = json.dumps(metrics, ensure_ascii=False, indent=2) + "\n"
+
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(payload, encoding="utf-8")
+    elif args.case is None:
+        # Default suite paths — skipped when --output isolates an Ollama/compare run.
         METRICS_PATH.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(metrics, ensure_ascii=False, indent=2) + "\n"
         mode_path = METRICS_PATH_MOCK if args.mode == "mock" else METRICS_PATH_LIVE
         mode_path.write_text(payload, encoding="utf-8")
         # Compat mirror: last run regardless of mode (includes mode field).
         METRICS_PATH.write_text(payload, encoding="utf-8")
         _write_report(metrics, args.mode)
+
     print(json.dumps(metrics, ensure_ascii=False, indent=2))
     return 0
 

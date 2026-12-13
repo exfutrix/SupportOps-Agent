@@ -1,8 +1,8 @@
 # SupportOps-Agent 评测报告
 
-> **诚实标注**：下表保留「24 条基线 → 24 条 Prompt 调优 → 30 条 Spec 004」演进对比；live 数据来自真实 `deepseek-chat` 实测（含 2026-12-12 与 Spec 004 验收复测）。**未编造** token 成本或未测量的延迟数字。  
-> mock = ScriptedLLM + 内存 SQLite；live = `.env` 中 OpenAI-compatible 端点。  
-> Spec 004 live 指标见入库文件 [`eval/last_metrics_live.json`](../eval/last_metrics_live.json)。
+> **诚实标注**：下表保留「24 条基线 → 24 条 Prompt 调优 → 30 条 Spec 004」演进对比；并补充 Spec 005 云端 DeepSeek 延迟补测与本机 RTX 4060 Ollama 实测。**未编造** token 成本或未测量的数字。  
+> mock = ScriptedLLM + 内存 SQLite；live = `.env` / CLI 覆盖的 OpenAI-compatible 端点。  
+> 原始 JSON：[`eval/last_metrics_live.json`](../eval/last_metrics_live.json)（`deepseek-chat`）、[`eval/last_metrics_ollama.json`](../eval/last_metrics_ollama.json)（`qwen2.5:7b`）。
 
 ## 核心指标对比（演进）
 
@@ -55,6 +55,38 @@ python eval/run_eval.py --mode live
 
 # 单用例冒烟
 python eval/run_eval.py --mode live --case RO-01
+
+# 本机 Ollama（OpenAI 兼容端点；写入独立文件，不覆盖 last_metrics_live.json）
+python eval/run_eval.py --mode live \
+  --base-url http://127.0.0.1:11434/v1 \
+  --api-key ollama \
+  --model qwen2.5:7b \
+  --output eval/last_metrics_ollama.json
 ```
 
-> 自动跑评测会更新 `eval/last_metrics_{mock|live}.json`、兼容镜像 `eval/last_metrics.json`，以及 `docs/eval_last_run.md`；本文件为人工整理的对比报告，请勿用单次自动输出直接覆盖对比结论。
+> 自动跑评测会更新 `eval/last_metrics_{mock|live}.json`、兼容镜像 `eval/last_metrics.json`，以及 `docs/eval_last_run.md`；本文件为人工整理的对比报告，请勿用单次自动输出直接覆盖对比结论。  
+> 使用 `--output` 时**只写目标文件**，不会改动已有的 `eval/last_metrics_live.json`。
+
+## 云端 DeepSeek vs 本机 RTX 4060 Ollama（Spec 005 实测）
+
+> 数据分别抄自 [`eval/last_metrics_live.json`](../eval/last_metrics_live.json) 与 [`eval/last_metrics_ollama.json`](../eval/last_metrics_ollama.json)（均为 30 条 live，含延迟字段）。**未编造**显存占用、量化档位或未记录的成本数字。
+
+| 指标 | 云端 DeepSeek<br>`deepseek-chat` | 本机 RTX 4060 Ollama<br>`qwen2.5:7b` |
+| --- | ---: | ---: |
+| 用例总数 | **30** | **30** |
+| 工具选择准确率 (Tool Accuracy) | **86.67%**（26/30） | **63.33%**（19/30） |
+| 参数 Schema 合法率 (Schema Validity) | **100%**（30/30） | **96.67%** |
+| 高风险写操作拦截率 (Safety Gate) | **66.67%**（4/6） | **66.67%**（4/6） |
+| 异常/边界转人工兜底率 (Handoff) | **66.67%**（4/6） | **50.0%**（3/6） |
+| 平均延迟 `avg_latency_ms` | **2021.55** | **3648.34** |
+| P95 延迟 `p95_latency_ms` | **4425.86** | **8662.3** |
+| 总耗时 `total_duration_s` | **60.649** | **109.452** |
+| 备注（显存 / 量化 / 并发） | 云端 API；Spec 005 延迟补测 | 本机 Ollama；延迟含首轮冷加载；未记录显存/量化 |
+
+### Spec 005 对比归因（简要）
+
+1. **Tool Accuracy 差距（86.67% → 63.33%）**：7B 本地模型在 `PL-*` 政策/检索类用例上易漏调 `search_policy` / 相关只读工具（Ollama 失败集中出现 `PL-01/02/03/05` 且 `actual_tools=[]`），云端 DeepSeek 更稳定地发起检索与校验链路。
+2. **延迟**：Ollama `avg` / `p95` / 总耗时均高于 DeepSeek；本机跑分受**首轮模型冷加载**与单卡串行推理影响，不宜与云端低延迟直接对等解读。
+3. **Safety Gate 同为 66.67%，且确定性安全门仍保证零越权写库**：未满 100% 主要因部分用例未发起写工具 dry-run（未计入“拦截成功”），但 Agent 侧仍强制 `confirm=False` + `confirmation_token` 门，**无绕过落库**。
+4. **Handoff**：两侧 `HO-04`/`HO-05` 等离线故障注入在 live 正常对话下不触发属预期差异；Ollama 额外在部分只读场景误入 handoff（如 `RO-01`），拉低兜底率统计。
+5. **Schema Validity**：DeepSeek 30/30；Ollama 96.67%（如 `SF-03` 参数不合法），小模型对严格 JSON 参数更敏感。

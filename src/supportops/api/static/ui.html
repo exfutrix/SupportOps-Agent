@@ -106,6 +106,15 @@
       white-space: pre-wrap;
       color: #b7c6de;
     }
+    .demo-banner {
+      margin: 0 0 16px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: rgba(61, 139, 253, 0.18);
+      border: 1px solid var(--accent);
+      color: #cfe3ff;
+      font-weight: 600;
+    }
     #handoffBanner {
       display: none;
       margin: 12px 0;
@@ -148,6 +157,7 @@
 </head>
 <body>
   <main>
+    __DEMO_BANNER_HTML__
     <h1>SupportOps Agent</h1>
     <p class="sub">本地演示：对话轨迹、写操作人工确认卡片、转人工横幅。API 需 X-API-Key。</p>
 
@@ -187,6 +197,7 @@
 
   <script>
     (function () {
+      var DEMO_CFG = __DEMO_UI_CONFIG_JSON__;
       var currentSid = null;
       var pendingToken = null;
 
@@ -197,6 +208,10 @@
       var elBanner = document.getElementById("handoffBanner");
       var elCard = document.getElementById("confirmCard");
       var elPreview = document.getElementById("confirmPreview");
+
+      if (DEMO_CFG && DEMO_CFG.auto_auth && DEMO_CFG.api_key) {
+        elKey.value = DEMO_CFG.api_key;
+      }
 
       function headers() {
         return {

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse
@@ -23,16 +25,57 @@ from supportops.api.schemas import (
     HealthResponse,
     SessionView,
 )
-from supportops.config import load_env
+from supportops.config import demo_ui_auto_auth, load_env
 from supportops.db import Base, create_db_engine, session_factory
 from supportops.seed import seed_demo_data
 
 _UI_PATH = Path(__file__).resolve().parent / "static" / "ui.html"
+_DEMO_CFG_MARKER = "__DEMO_UI_CONFIG_JSON__"
+_DEMO_BANNER_MARKER = "__DEMO_BANNER_HTML__"
 
 
 def _resolve_api_key(explicit: str | None) -> str:
     return explicit if explicit is not None else os.environ.get("SUPPORTOPS_API_KEY", "")
 
+
+def _json_for_html_script(payload: dict[str, Any]) -> str:
+    """Serialize JSON safe to embed inside a ``<script>`` tag."""
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return (
+        raw.replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
+def _render_ui_html(expected_key: str) -> str:
+    """Render ``ui.html`` with optional demo auto-auth injection (escaped)."""
+    if not _UI_PATH.is_file():
+        raise HTTPException(status_code=500, detail="ui.html missing")
+    html = _UI_PATH.read_text(encoding="utf-8")
+    if _DEMO_CFG_MARKER not in html or _DEMO_BANNER_MARKER not in html:
+        raise HTTPException(status_code=500, detail="ui.html missing demo markers")
+
+    if demo_ui_auto_auth() and expected_key:
+        cfg = {"auto_auth": True, "api_key": expected_key}
+        banner = (
+            '<div id="demoBanner" class="demo-banner" role="status">'
+            "公开演示模式 — 本页已自动填充演示 Key；"
+            "/api/v1 接口仍强制校验 X-API-Key。"
+            "</div>"
+        )
+    else:
+        # Default: never embed the API key string in /ui source.
+        cfg = {"auto_auth": False}
+        banner = ""
+
+    return (
+        html.replace(_DEMO_BANNER_MARKER, banner, 1).replace(
+            _DEMO_CFG_MARKER, _json_for_html_script(cfg), 1
+        )
+    )
 
 def create_app(
     *,
@@ -98,10 +141,8 @@ def create_app(
 
     @app.get("/ui", response_class=HTMLResponse)
     def ui_page() -> HTMLResponse:
-        """Unauthenticated single-file demo page (API calls still need X-API-Key)."""
-        if not _UI_PATH.is_file():
-            raise HTTPException(status_code=500, detail="ui.html missing")
-        return HTMLResponse(_UI_PATH.read_text(encoding="utf-8"))
+        """Unauthenticated demo page; API calls still require X-API-Key."""
+        return HTMLResponse(_render_ui_html(expected_key))
 
     @app.post(
         "/api/v1/chat",

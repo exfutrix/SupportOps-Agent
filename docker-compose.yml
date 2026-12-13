@@ -24,6 +24,7 @@ services:
   supportops-api:
     build: .
     ports:
+      # Host bind stays loopback by default; for Tunnel demos map 0.0.0.0:8000:8000.
       - "127.0.0.1:8000:8000"
     environment:
       DATABASE_URL: mysql+pymysql://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE:-supportops}?charset=utf8mb4
@@ -32,6 +33,9 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
       CONFIRMATION_TOKEN_TTL_SECONDS: ${CONFIRMATION_TOKEN_TTL_SECONDS:-600}
+      APP_HOST: ${APP_HOST:-0.0.0.0}
+      APP_PORT: ${APP_PORT:-8000}
+      DEMO_UI_AUTO_AUTH: ${DEMO_UI_AUTO_AUTH:-false}
     depends_on:
       mysql:
         condition: service_healthy

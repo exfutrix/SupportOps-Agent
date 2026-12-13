@@ -11,6 +11,11 @@ COPY src ./src
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir .
 
+# Containers must listen on all interfaces; override via APP_HOST if needed.
+ENV APP_HOST=0.0.0.0 \
+    APP_PORT=8000 \
+    DEMO_UI_AUTO_AUTH=false
+
 EXPOSE 8000
 
-CMD ["uvicorn", "supportops.api.app:app_factory", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "-m", "supportops"]

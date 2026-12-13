@@ -58,6 +58,26 @@ def _looks_like_llm_placeholder(base: str, key: str) -> bool:
     return False
 
 
+def app_host() -> str:
+    """Bind address for the API process (default loopback).
+
+    Containers / Cloudflare Tunnel demos should set ``APP_HOST=0.0.0.0``.
+    """
+    load_env()
+    host = (os.environ.get("APP_HOST") or "").strip()
+    return host or "127.0.0.1"
+
+
+def demo_ui_auto_auth() -> bool:
+    """When true, ``/ui`` may auto-fill the configured API key (demo only).
+
+    Default is false. ``/api/v1/*`` always requires ``X-API-Key`` regardless.
+    """
+    load_env()
+    raw = (os.environ.get("DEMO_UI_AUTO_AUTH") or "false").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
 def llm_settings() -> dict[str, str]:
     """Return non-secret LLM settings snapshot for diagnostics."""
     load_env()

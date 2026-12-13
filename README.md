@@ -137,6 +137,18 @@ curl -s http://127.0.0.1:8000/api/v1/confirm \
   -d '{"session_id":"<sid>","confirmation_token":"<token>","approve":true}'
 ```
 
+### 飞书群 @机器人 双向回调（Spec 007）
+
+公网 HTTPS 可达后，可把飞书事件订阅指到本服务，实现群内 `@机器人` 查单 / 工单流转（写操作仍进 `pending_confirmation`，不绕过人工确认）。
+
+1. **创建飞书企业自建应用**（开放平台），开通权限：`im:message` / `im:message.group_at_msg`（按控制台提示勾选收消息、发消息相关能力）。
+2. **`.env` 填写**：
+   - `FEISHU_APP_ID` / `FEISHU_APP_SECRET`（应用凭证）
+   - `FEISHU_VERIFICATION_TOKEN`（事件订阅「Verification Token」；Encrypt Key **留空**，本版本不做加密解密）
+3. **事件订阅**：请求地址设为 `https://<公网域名>/api/v1/im/feishu/events`（该路径**豁免** `X-API-Key`，靠 Verification Token 鉴权）。订阅事件 `im.message.receive_v1`；保存时平台会发 `url_verification`，服务原样回 `challenge`。
+4. **发布应用并拉入群**，在群内 `@机器人` 提问（如「查询订单 ORD-DEMO-1001」）。服务在 3 秒内先 HTTP 200，再后台编排并调用飞书发消息 API 回复原群。
+5. **本地验收**：`pytest -q` 中的 `tests/test_feishu_callback.py` 全离线 Mock，不连真实飞书。
+
 ## 仓库结构（要点）
 
 - `src/supportops/` — 领域模型、工具、Agent、FastAPI

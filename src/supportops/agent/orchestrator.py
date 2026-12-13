@@ -20,6 +20,11 @@ from supportops.agent.tool_registry import (
     WRITE_TOOL_NAMES,
     openai_tool_schemas,
 )
+from supportops.integrations.im_webhook import (
+    notify_confirm_result,
+    notify_handoff,
+    notify_pending_confirmation,
+)
 from supportops.models import AuditLog
 from supportops.tools import (
     check_return_eligibility,
@@ -159,6 +164,14 @@ class AgentOrchestrator:
             TOKEN_STORE.revoke(confirmation_token)
             state.pending_confirmation = None
             self.sessions.save(state)
+            notify_confirm_result(
+                sid=sid,
+                tool_name=pending.tool_name,
+                approved=False,
+                ok=True,
+                customer_uid=state.customer_uid,
+                detail="cancelled",
+            )
             return {
                 "ok": True,
                 "error": None,
@@ -187,6 +200,14 @@ class AgentOrchestrator:
             )
             self.sessions.save(state)
             self.db.commit()
+            notify_confirm_result(
+                sid=sid,
+                tool_name=pending.tool_name,
+                approved=True,
+                ok=True,
+                customer_uid=state.customer_uid,
+                detail="committed",
+            )
             return {
                 "ok": True,
                 "error": None,
@@ -201,6 +222,14 @@ class AgentOrchestrator:
                 "data": result.get("data"),
             }
 
+        notify_confirm_result(
+            sid=sid,
+            tool_name=pending.tool_name,
+            approved=True,
+            ok=False,
+            customer_uid=state.customer_uid,
+            detail=str(result.get("error") or "confirm execution failed"),
+        )
         return {
             "ok": False,
             "error": result.get("error") or "confirm execution failed",
@@ -294,6 +323,13 @@ class AgentOrchestrator:
                             {"role": "assistant", "content": reply}
                         )
                         self.sessions.save(state)
+                        notify_pending_confirmation(
+                            sid=state.sid,
+                            tool_name=pending.tool_name,
+                            confirmation_token=pending.confirmation_token,
+                            preview=pending.preview,
+                            customer_uid=state.customer_uid,
+                        )
                         return {
                             "session_id": state.sid,
                             "reply": reply,
@@ -573,6 +609,12 @@ class AgentOrchestrator:
         reply = f"已为您转接人工客服。原因：{reason}"
         state.messages.append({"role": "assistant", "content": reply})
         self.sessions.save(state)
+        notify_handoff(
+            sid=state.sid,
+            reason=reason,
+            customer_uid=state.customer_uid,
+            context_summary=summary,
+        )
         return {
             "session_id": state.sid,
             "reply": reply,

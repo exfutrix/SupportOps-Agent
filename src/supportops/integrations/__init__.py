@@ -1,4 +1,4 @@
-"""External integrations (IM webhooks, etc.)."""
+"""External integrations (IM webhooks, Feishu bot callback, etc.)."""
 
 from supportops.integrations.im_webhook import (
     build_payload,

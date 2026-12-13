@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -27,7 +28,17 @@ from supportops.api.schemas import (
 )
 from supportops.config import demo_ui_auto_auth, load_env
 from supportops.db import Base, create_db_engine, session_factory
+from supportops.integrations.feishu_bot import (
+    is_url_verification,
+    parse_receive_v1,
+    register_event_id,
+    reply_text_to_chat,
+    session_key,
+    verification_token_ok,
+)
 from supportops.seed import seed_demo_data
+
+logger = logging.getLogger(__name__)
 
 _UI_PATH = Path(__file__).resolve().parent / "static" / "ui.html"
 _DEMO_CFG_MARKER = "__DEMO_UI_CONFIG_JSON__"
@@ -217,6 +228,76 @@ def create_app(
             pending_confirmation=pending,
             context=dict(state.context),
         )
+
+    def _feishu_process_message(parsed: dict[str, Any]) -> None:
+        """Background: orchestrate + reply. Failures are logged; never raise to caller."""
+        sid = session_key(parsed["chat_id"], parsed["open_id"])
+        db: Session | None = None
+        own_session = False
+        try:
+            if db_session is not None:
+                db = db_session
+            else:
+                assert factory is not None
+                db = factory()
+                own_session = True
+            orch = build_orch(db)
+            result = orch.handle_message(
+                sid,
+                parsed["text"],
+                customer_uid=parsed["open_id"],
+            )
+            reply = result.get("reply") or ""
+            if result.get("pending_confirmation"):
+                reply = (
+                    (reply + "\n\n" if reply else "")
+                    + "（写操作已进入待确认，请在 /ui 使用 confirmation_token 批准或取消）"
+                )
+            if result.get("handoff"):
+                reason = result.get("handoff_reason") or "需要人工处理"
+                reply = (reply + "\n\n" if reply else "") + f"已转人工：{reason}"
+            if reply:
+                reply_text_to_chat(chat_id=parsed["chat_id"], text=reply)
+        except Exception as exc:  # noqa: BLE001 — never break Feishu callback path
+            logger.warning(
+                "feishu_bot background failed err=%s",
+                type(exc).__name__,
+            )
+        finally:
+            if own_session and db is not None:
+                db.close()
+
+    @app.post("/api/v1/im/feishu/events")
+    async def feishu_events(
+        request: Request,
+        background_tasks: BackgroundTasks,
+    ) -> JSONResponse:
+        """Feishu Event 2.0 callback. Exempt from X-API-Key; uses verification token."""
+        try:
+            payload = await request.json()
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail="invalid json") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="invalid payload")
+
+        if not verification_token_ok(payload):
+            raise HTTPException(status_code=401, detail="invalid verification token")
+
+        if is_url_verification(payload):
+            challenge = payload.get("challenge")
+            return JSONResponse({"challenge": challenge})
+
+        parsed = parse_receive_v1(payload)
+        if parsed is None:
+            # Ignore unknown / non-text / bot / empty — ack to stop retries.
+            return JSONResponse({"ok": True})
+
+        # Register event_id before scheduling work so Feishu 3s retries are no-ops.
+        if not register_event_id(parsed.get("event_id")):
+            return JSONResponse({"ok": True, "deduped": True})
+
+        background_tasks.add_task(_feishu_process_message, parsed)
+        return JSONResponse({"ok": True})
 
     return app
 

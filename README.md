@@ -2,6 +2,8 @@
 
 面向客服场景的 **Tool Calling Agent**：只读查单/工单、多轮槽位补全、高风险写操作（建单/升级/退款）默认 Dry-Run + 人工确认门，异常与边界请求转人工兜底。配套离线量化评测、`MySQL 8.0` Docker Compose 编排，以及单文件 `/ui` 演示页。
 
+**生产级排障与稳定性设计**（依赖探活、写操作安全门、LLM 超时与 handoff、IM 静默降级、本地护栏）见 [`docs/production_troubleshooting.md`](docs/production_troubleshooting.md)。2.5 分钟解说分镜见 [`docs/demo_script.md`](docs/demo_script.md)。
+
 ## 架构
 
 ```mermaid
@@ -92,17 +94,32 @@ python scripts/secret_scan.py
 docker compose up --build -d
 ```
 
-- API 仅绑定本机：`127.0.0.1:8000` → 容器 `8000`
+- API 主机映射默认仅本机：`127.0.0.1:8000` → 容器 `8000`（容器内 `APP_HOST` 默认 `0.0.0.0`）
 - MySQL **3306 不对外映射**，仅 `supportops-api` 容器内网访问
 - `mysql` 使用 `mysqladmin ping` **真探活**；API 在 `service_healthy` 后启动，自动建表并幂等 `seed_demo_data()`
 
-演示页：<http://127.0.0.1:8000/ui>（页面本身免鉴权；调用 API 仍需填写 X-API-Key）
+演示页：<http://127.0.0.1:8000/ui>（页面本身免鉴权；默认需在页内填写 X-API-Key 才能调 API）
+
+本机不经 Compose 启动：
+
+```bash
+# 默认监听 127.0.0.1:8000；可用 APP_HOST / APP_PORT 覆盖
+python -m supportops
+```
 
 健康检查：
 
 ```bash
 curl http://127.0.0.1:8000/health
 ```
+
+### 公网演示（Cloudflare Tunnel 等）
+
+> **占位（合并后由人工补链）**：公网演示 URL → `https://<your-tunnel-host>/ui`；2.5 分钟解说视频 → `https://<video-url>`；二维码 → 见 [`docs/demo_script.md`](docs/demo_script.md)。
+
+1. Compose / 进程设置 `APP_HOST=0.0.0.0`（镜像默认已是）；若需从宿主机外网进容器，将端口映射改为 `0.0.0.0:8000:8000`。
+2. 用 Cloudflare Tunnel（或同类）把公网 HTTPS 转到本机 `8000`。
+3. **可选**面试官免填 Key：`.env` 设 `DEMO_UI_AUTO_AUTH=true`（默认 `false`）。仅 `/ui` 自动填充 `SUPPORTOPS_API_KEY` 并显示「公开演示模式」提示条；**`/api/v1/*` 仍强制校验 `X-API-Key`**，勿在长期生产环境开启该开关。
 
 ### API 示例
 
@@ -128,6 +145,8 @@ curl -s http://127.0.0.1:8000/api/v1/confirm \
 - `tests/` — 内存 SQLite + Mock LLM，不依赖本机 Docker/MySQL
 - `Dockerfile` / `docker-compose.yml` — 生产向本地编排
 - `docs/specs/` — 分 Spec 分支交付说明
+- `docs/production_troubleshooting.md` — 生产级排障与稳定性设计
+- `docs/demo_script.md` — 2.5 分钟解说分镜与公网/二维码占位
 
 ## 本地护栏
 

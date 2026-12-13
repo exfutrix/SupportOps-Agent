@@ -22,21 +22,25 @@ from supportops.agent.tool_registry import (
 )
 from supportops.models import AuditLog
 from supportops.tools import (
+    check_return_eligibility,
     create_ticket,
     escalate_ticket,
     get_order_by_no,
     get_ticket_detail,
     list_customer_tickets,
     request_refund,
+    search_policy,
 )
 from supportops.tools.confirmation import TOKEN_STORE
 from supportops.tools.schemas import (
+    CheckReturnEligibilityIn,
     CreateTicketIn,
     EscalateTicketIn,
     GetOrderByNoIn,
     GetTicketDetailIn,
     ListCustomerTicketsIn,
     RequestRefundIn,
+    SearchPolicyIn,
 )
 
 # Re-export for tests
@@ -355,6 +359,10 @@ class AgentOrchestrator:
             return self._run_read_list_tickets(args)
         if name == "get_ticket_detail":
             return self._run_read_ticket_detail(args)
+        if name == "search_policy":
+            return self._run_read_search_policy(args)
+        if name == "check_return_eligibility":
+            return self._run_read_check_eligibility(args)
 
         return {
             "ok": False,
@@ -510,6 +518,34 @@ class AgentOrchestrator:
         except (ValidationError, TypeError) as exc:
             return {"ok": False, "illegal": True, "error": str(exc)}
         result = get_ticket_detail(self.db, ticket_id=params.ticket_id)
+        return {"ok": True, "tool_result": result}
+
+    def _run_read_search_policy(self, args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            params = SearchPolicyIn(
+                query=args.get("query", ""),
+                top_k=args.get("top_k", 3),
+            )
+        except (ValidationError, TypeError) as exc:
+            return {"ok": False, "illegal": True, "error": str(exc)}
+        result = search_policy(query=params.query, top_k=params.top_k)
+        return {"ok": True, "tool_result": result}
+
+    def _run_read_check_eligibility(self, args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            params = CheckReturnEligibilityIn(
+                order_no=args.get("order_no", ""),
+                reason_type=args.get("reason_type", ""),
+            )
+        except (ValidationError, TypeError) as exc:
+            return {"ok": False, "illegal": True, "error": str(exc)}
+        result = check_return_eligibility(
+            self.db,
+            order_no=params.order_no,
+            reason_type=params.reason_type,
+        )
+        if not result.get("ok"):
+            return {"ok": True, "tool_result": result}
         return {"ok": True, "tool_result": result}
 
     def _llm_messages(self, state: SessionState) -> list[dict[str, Any]]:

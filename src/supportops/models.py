@@ -44,6 +44,8 @@ class Order(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=_utcnow
     )
+    # Nullable for backward compatibility; eligibility falls back to created_at.
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     customer: Mapped[Customer] = relationship(back_populates="orders")
     tickets: Mapped[list[Ticket]] = relationship(back_populates="order")

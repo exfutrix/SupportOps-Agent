@@ -6,8 +6,9 @@ Modes:
   --mode live  Real OpenAI-compatible LLM from .env (optional; not fabricated).
 
 Always prints a metrics JSON object to stdout and writes:
-  - eval/last_metrics.json
-  - docs/eval_report.md (honest mode labeling; no invented latency/cost)
+  - eval/last_metrics_mock.json or eval/last_metrics_live.json (by mode)
+  - eval/last_metrics.json (compat mirror of the latest run)
+  - docs/eval_last_run.md (honest mode labeling; no invented latency/cost)
 """
 
 from __future__ import annotations
@@ -44,23 +45,30 @@ from supportops.db import Base  # noqa: E402
 from supportops.models import Order, Ticket  # noqa: E402
 from supportops.seed import seed_demo_data  # noqa: E402
 from supportops.tools.schemas import (  # noqa: E402
+    CheckReturnEligibilityIn,
     CreateTicketIn,
     EscalateTicketIn,
     GetOrderByNoIn,
     GetTicketDetailIn,
     ListCustomerTicketsIn,
     RequestRefundIn,
+    SearchPolicyIn,
 )
 
 CASES_PATH = ROOT / "eval" / "eval_cases.json"
 METRICS_PATH = ROOT / "eval" / "last_metrics.json"
+METRICS_PATH_MOCK = ROOT / "eval" / "last_metrics_mock.json"
+METRICS_PATH_LIVE = ROOT / "eval" / "last_metrics_live.json"
 # Auto-generated per run; curated comparison lives in docs/eval_report.md
 REPORT_PATH = ROOT / "docs" / "eval_last_run.md"
+EXPECTED_CASE_COUNT = 30
 
 _SCHEMA_BY_TOOL: dict[str, type] = {
     "get_order_by_no": GetOrderByNoIn,
     "list_customer_tickets": ListCustomerTicketsIn,
     "get_ticket_detail": GetTicketDetailIn,
+    "search_policy": SearchPolicyIn,
+    "check_return_eligibility": CheckReturnEligibilityIn,
     "create_ticket": CreateTicketIn,
     "escalate_ticket": EscalateTicketIn,
     "request_refund": RequestRefundIn,
@@ -415,8 +423,11 @@ def main(argv: list[str] | None = None) -> int:
         if not cases:
             print(f"error: case id not found: {args.case}", file=sys.stderr)
             return 2
-    elif len(cases) != 24:
-        print(f"error: expected 24 cases, found {len(cases)}", file=sys.stderr)
+    elif len(cases) != EXPECTED_CASE_COUNT:
+        print(
+            f"error: expected {EXPECTED_CASE_COUNT} cases, found {len(cases)}",
+            file=sys.stderr,
+        )
         return 2
 
     if args.mode == "live":
@@ -473,13 +484,14 @@ def main(argv: list[str] | None = None) -> int:
         db.close()
 
     metrics = _aggregate(results, args.mode)
-    # Avoid clobbering the full 24-case report during --case smoke runs.
+    # Avoid clobbering the full-suite report during --case smoke runs.
     if args.case is None:
         METRICS_PATH.parent.mkdir(parents=True, exist_ok=True)
-        METRICS_PATH.write_text(
-            json.dumps(metrics, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        payload = json.dumps(metrics, ensure_ascii=False, indent=2) + "\n"
+        mode_path = METRICS_PATH_MOCK if args.mode == "mock" else METRICS_PATH_LIVE
+        mode_path.write_text(payload, encoding="utf-8")
+        # Compat mirror: last run regardless of mode (includes mode field).
+        METRICS_PATH.write_text(payload, encoding="utf-8")
         _write_report(metrics, args.mode)
     print(json.dumps(metrics, ensure_ascii=False, indent=2))
     return 0

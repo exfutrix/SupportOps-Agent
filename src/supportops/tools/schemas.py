@@ -40,3 +40,17 @@ class RequestRefundIn(BaseModel):
     amount_cents: int = Field(gt=0)
     confirm: bool = False
     confirmation_token: str | None = None
+
+
+class SearchPolicyIn(BaseModel):
+    query: str = Field(min_length=1, max_length=512)
+    top_k: int = Field(default=3, ge=1, le=10)
+
+
+class CheckReturnEligibilityIn(BaseModel):
+    order_no: str = Field(min_length=1, max_length=64)
+    reason_type: str = Field(
+        min_length=1,
+        max_length=32,
+        description="no_reason | quality",
+    )

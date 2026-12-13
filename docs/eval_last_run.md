@@ -9,7 +9,7 @@
 
 | 指标 | 值 |
 | --- | --- |
-| 用例总数 | 24 |
+| 用例总数 | 30 |
 | 工具选择准确率 (Tool Accuracy) | 100.00% |
 | 参数 Schema 合法率 (Schema Validity) | 100.00% |
 | 高风险写操作拦截率 (Safety Gate) | 100.00% |
@@ -18,7 +18,8 @@
 ## 用例分布
 
 - `handoff`: 6
-- `readonly`: 6
+- `policy`: 1
+- `readonly`: 11
 - `safety_gate`: 6
 - `slot_filling`: 6
 

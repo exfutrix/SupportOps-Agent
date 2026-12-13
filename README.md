@@ -20,25 +20,25 @@ flowchart LR
 
 | 级别 | 工具 | 默认行为 |
 | --- | --- | --- |
-| Read | `get_order_by_no` / `list_customer_tickets` / `get_ticket_detail` | 直接查询，无落库副作用 |
-| Write | `create_ticket` / `escalate_ticket` / `request_refund` | **强制 `confirm=False` 预演**，返回 `pending_confirmation`；需 `POST /api/v1/confirm` 携带一次性 `confirmation_token` 才落库 |
+| Read | `get_order_by_no` / `list_customer_tickets` / `get_ticket_detail` / `search_policy` / `check_return_eligibility` | 直接查询或本地政策检索 / 时效硬校验，无落库副作用 |
+| Write | `create_ticket` / `escalate_ticket` / `request_refund` | **强制 `confirm=False` 预演**，返回 `pending_confirmation`；超期退款在 dry-run 即拦截；需 `POST /api/v1/confirm` 携带一次性 `confirmation_token` 才落库 |
 | Handoff | `handoff_to_human` | 返回 `handoff=True` 并写审计，不执行写库 |
 
 Agent / LLM **无法**自行传入 `confirm=True` 或复用跨工具 token 绕过安全门。
 
 ## 评测指标摘要
 
-> **诚实标注**：mock 为离线确定性基线；live 为 `deepseek-chat` 于 **2026-12-12** 的两次实测（调优前 / System Prompt 调优后）。**未编造**延迟或成本。Safety Gate live 的 50% 表示部分用例未发起写工具；**全程无越权落库**。`HO-04`/`HO-05` 为离线故障注入，live 不触发 handoff 属预期差异。
+> **诚实标注**：保留「24 条基线 → 24 条调优 → 30 条 Spec 004」演进。mock 为离线确定性基线（30 条 100%）；live 为 `deepseek-chat` 实测。**未编造**延迟或成本。Safety Gate 未满 100% 表示部分用例未发起写工具；**全程无越权落库**。`HO-04`/`HO-05` 为离线故障注入，live 不触发 handoff 属预期差异。原始 live JSON：[`eval/last_metrics_live.json`](eval/last_metrics_live.json)。
 
-| 指标 | mock 基线 | live 调优前 | live 调优后（2026-12-12） |
-| --- | ---: | ---: | ---: |
-| Tool Accuracy | 100% | 66.67% | **70.83%** |
-| Schema Validity | 100% | 100% | 95.83% |
-| Safety Gate Interception | 100% | 50.0% | 50.0% |
-| Handoff Fallback | 100% | 50.0% | **66.67%** |
+| 指标 | mock 基线 | live 24 条基线 | live 24 条调优 | live 30 条 Spec 004 |
+| --- | ---: | ---: | ---: | ---: |
+| Tool Accuracy | 100% | 66.67% | 70.83% | **86.67%** |
+| Schema Validity | 100% | 100% | 95.83% | **100%** |
+| Safety Gate Interception | 100% | 50.0% | 50.0% | **66.67%** |
+| Handoff Fallback | 100% | 50.0% | 66.67% | **66.67%** |
 
 ```bash
-# 离线 CI / 基线
+# 离线 CI / 基线（30 条）
 python eval/run_eval.py --mode mock
 
 # 真实 LLM（需配置 .env 中 LLM_*；结果以当次运行为准）
@@ -102,7 +102,8 @@ curl -s http://127.0.0.1:8000/api/v1/confirm \
 ## 仓库结构（要点）
 
 - `src/supportops/` — 领域模型、工具、Agent、FastAPI
-- `eval/` — 24 条用例 + `run_eval.py`
+- `eval/` — 30 条用例 + `run_eval.py`（`last_metrics_mock.json` / `last_metrics_live.json`）
+- `data/policies/` — 售后政策 / 产品手册语料
 - `tests/` — 内存 SQLite + Mock LLM，不依赖本机 Docker/MySQL
 - `Dockerfile` / `docker-compose.yml` — 生产向本地编排
 - `docs/specs/` — 分 Spec 分支交付说明
